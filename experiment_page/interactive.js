@@ -17,9 +17,9 @@
   const animateButton = byId('animatePruning');
   const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const TEAL = [8, 127, 120], RED = [224, 71, 91], GREY = [168, 181, 194];
+  const TEAL = [4, 102, 95], RED = [200, 32, 60], GREY = [128, 144, 160];
   const channelNames = ['X', 'Y', 'Z'];
-  const channelColors = ['#173e6b', '#b26a24', '#7652a8'];
+  const channelColors = ['#0f2f57', '#9a5200', '#5a3a94'];
 
   let lastTime = -1;
   let lastResult = null;
@@ -36,6 +36,7 @@
   let trace = new Map();       // ratio → mean NRMSE per method, for the current settings
   let sweepWorker = null;      // background worker that fills the trace at 10% steps
   let animationEnded = 0;
+  let exportScale = 0;         // set while re-drawing a canvas at print resolution
 
   const selectedChannel = () => Math.min(Number(channelSelect.value) || 0, active ? active.d.p - 1 : 0);
   const mix = (a, b, t, alpha = 1) => `rgba(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',')},${alpha})`;
@@ -43,7 +44,7 @@
 
   function prepare(canvas) {
     const rect = canvas.getBoundingClientRect();
-    const scale = window.devicePixelRatio || 1;
+    const scale = exportScale || window.devicePixelRatio || 1;
     const width = Math.max(320, rect.width);
     const height = Math.max(190, rect.height);
     const pixelWidth = Math.round(width * scale), pixelHeight = Math.round(height * scale);
@@ -57,9 +58,9 @@
 
   function axes(context, width, height, yMin, yMax, xMax) {
     const left = 54, right = width - 14, top = 12, bottom = height - 38;
-    context.font = '11px system-ui';
-    context.strokeStyle = '#dce5ec';
-    context.fillStyle = '#5b6c80';
+    context.font = '12px system-ui';
+    context.strokeStyle = '#cdd7e0';
+    context.fillStyle = '#14212f';
     context.lineWidth = 1;
     for (let i = 0; i <= 4; i += 1) {
       const y = top + (bottom - top) * i / 4;
@@ -69,7 +70,7 @@
     }
     context.textAlign = 'center';
     for (const t of niceTicks(0, xMax, 5)) context.fillText(String(t), left + t / Math.max(1, xMax) * (right - left), bottom + 16);
-    context.fillStyle = '#10253f';
+    context.fillStyle = '#0b1826';
     context.textAlign = 'center'; context.fillText('Time step t', (left + right) / 2, height - 6);
     context.save(); context.translate(13, (top + bottom) / 2); context.rotate(-Math.PI / 2); context.fillText('Normalized value', 0, 0); context.restore();
     return { left, right, top, bottom, x: t => left + t / Math.max(1, xMax) * (right - left), y: v => bottom - (v - yMin) / Math.max(1e-9, yMax - yMin) * (bottom - top) };
@@ -239,13 +240,13 @@
     const map = axes(context, width, height, Math.max(low, min - span * .25) - pad, Math.min(high, max + span * .25) + pad, rows.length - 1);
     context.save(); context.beginPath(); context.rect(map.left, map.top, map.right - map.left, map.bottom - map.top); context.clip();
     observedSeries.forEach((series, k) => line(context, series, map, channelColors[k], k === channel ? 1.9 : 1.15));
-    line(context, predicted, map, '#087f78', 2.1);
+    line(context, predicted, map, '#04665f', 2.1);
     context.restore();
-    context.strokeStyle = '#e0475b'; context.lineWidth = 2; context.beginPath(); context.moveTo(map.x(time), map.top); context.lineTo(map.x(time), map.bottom); context.stroke();
+    context.strokeStyle = '#c8203c'; context.lineWidth = 2; context.beginPath(); context.moveTo(map.x(time), map.top); context.lineTo(map.x(time), map.bottom); context.stroke();
     let legendX = map.left + 6;
-    context.font = '11px system-ui';
-    observedSeries.forEach((_, k) => { context.fillStyle = channelColors[k]; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#5b6c80'; context.textAlign = 'left'; const name = active.d.p > 1 ? channelNames[k] : 'u₁'; context.fillText(name, legendX + 17, map.top + 10); legendX += 43; });
-    context.fillStyle = '#087f78'; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#5b6c80'; context.textAlign = 'left';
+    context.font = '12px system-ui';
+    observedSeries.forEach((_, k) => { context.fillStyle = channelColors[k]; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#14212f'; context.textAlign = 'left'; const name = active.d.p > 1 ? channelNames[k] : 'u₁'; context.fillText(name, legendX + 17, map.top + 10); legendX += 43; });
+    context.fillStyle = '#04665f'; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#14212f'; context.textAlign = 'left';
     context.fillText(`DMP forecast (${appliedRatio()}% pruned)`, legendX + 17, map.top + 10);
   }
 
@@ -255,7 +256,7 @@
     const count = layout.count, reducedCount = active.first.models.DMP.N;
     const safeTime = Math.min(full.T - 1, Math.max(0, time));
     const left = 47, right = width - 12, top = 16, bottom = height - 38, zero = (top + bottom) / 2, half = (bottom - top) / 2;
-    context.strokeStyle = '#dce5ec'; context.lineWidth = 1; context.beginPath(); context.moveTo(left, zero); context.lineTo(right, zero); context.stroke();
+    context.strokeStyle = '#cdd7e0'; context.lineWidth = 1; context.beginPath(); context.moveTo(left, zero); context.lineTo(right, zero); context.stroke();
     const bar = (right - left) / count, barWidth = Math.max(1, bar - 1);
     for (let index = 0; index < count; index += 1) {
       const original = full.X[safeTime * count + index];
@@ -272,8 +273,8 @@
         context.fillRect(x - .5, y - 1, barWidth + 1, 2);
       }
     }
-    context.font = '11px system-ui'; context.fillStyle = '#5b6c80'; context.textAlign = 'right'; context.fillText('+1', left - 6, top + 4); context.fillText('0', left - 6, zero + 4); context.fillText('−1', left - 6, bottom + 4);
-    context.fillStyle = '#10253f'; context.textAlign = 'center'; context.fillText('Neuron index i', (left + right) / 2, height - 7);
+    context.font = '12px system-ui'; context.fillStyle = '#14212f'; context.textAlign = 'right'; context.fillText('+1', left - 6, top + 4); context.fillText('0', left - 6, zero + 4); context.fillText('−1', left - 6, bottom + 4);
+    context.fillStyle = '#0b1826'; context.textAlign = 'center'; context.fillText('Neuron index i', (left + right) / 2, height - 7);
   }
 
   function drawPruningNetwork() {
@@ -290,13 +291,13 @@
         const strength = after ? Math.min(fade[source], fade[target]) : 1;
         if (strength < .02) continue;
         const [x1, y1] = at(center, source), [x2, y2] = at(center, target);
-        context.strokeStyle = `rgba(190,204,216,${.75 * strength})`;
+        context.strokeStyle = `rgba(120,140,158,${.8 * strength})`;
         context.beginPath(); context.moveTo(x1, y1); context.lineTo(x2, y2); context.stroke();
       }
       for (let index = 0; index < count; index += 1) {
         const [x, y] = at(center, index), level = fade[index];
         if (after) {
-          if (level < .98) { context.strokeStyle = `rgba(224,71,91,${.35 * (1 - level)})`; context.lineWidth = 1; context.beginPath(); context.arc(x, y, nodeRadius - 1, 0, Math.PI * 2); context.stroke(); }
+          if (level < .98) { context.strokeStyle = `rgba(200,32,60,${.35 * (1 - level)})`; context.lineWidth = 1; context.beginPath(); context.arc(x, y, nodeRadius - 1, 0, Math.PI * 2); context.stroke(); }
           if (level < .02) continue;
           context.beginPath(); context.arc(x, y, nodeRadius * (.35 + .65 * level), 0, Math.PI * 2);
           context.fillStyle = mix(RED, TEAL, level, level); context.fill();
@@ -308,9 +309,9 @@
         }
       }
     });
-    context.font = '700 12px system-ui'; context.fillStyle = '#10253f'; context.textAlign = 'center';
+    context.font = '700 12px system-ui'; context.fillStyle = '#0b1826'; context.textAlign = 'center';
     context.fillText(`Before: N = ${count}`, centers[0][0], 18); context.fillText(`After DMP: N′ = ${keep.size}`, centers[1][0], 18);
-    context.font = '11px system-ui'; context.fillStyle = '#5b6c80'; context.fillText('Red × = pruned', centers[0][0], height - 8); context.fillText('Retained sub-reservoir', centers[1][0], height - 8);
+    context.font = '12px system-ui'; context.fillStyle = '#14212f'; context.fillText('Red × = pruned', centers[0][0], height - 8); context.fillText('Retained sub-reservoir', centers[1][0], height - 8);
   }
 
   function drawPruningScores() {
@@ -324,19 +325,19 @@
       context.fillStyle = mix(RED, TEAL, fade[index]);
       context.fillRect(left + index * barWidth + .4, bottom - barHeight, Math.max(1, barWidth - .8), barHeight);
     }
-    context.strokeStyle = '#a9b8c5'; context.lineWidth = 1; context.beginPath(); context.moveTo(left, top); context.lineTo(left, bottom); context.lineTo(right, bottom); context.stroke();
-    context.font = '11px system-ui';
+    context.strokeStyle = '#33465a'; context.lineWidth = 1; context.beginPath(); context.moveTo(left, top); context.lineTo(left, bottom); context.lineTo(right, bottom); context.stroke();
+    context.font = '12px system-ui';
     if (keep.size < scores.length) {
       // Cutoff sits between the weakest retained and the strongest pruned score.
       const cutoff = (g.ranked[keep.size - 1].score + g.ranked[keep.size].score) / 2;
       const y = bottom - cutoff / maximum * (bottom - top);
-      context.strokeStyle = '#10253f'; context.setLineDash([5, 4]); context.beginPath(); context.moveTo(left, y); context.lineTo(right, y); context.stroke(); context.setLineDash([]);
+      context.strokeStyle = '#0b1826'; context.setLineDash([5, 4]); context.beginPath(); context.moveTo(left, y); context.lineTo(right, y); context.stroke(); context.setLineDash([]);
       context.textAlign = 'right'; const labelWidth = context.measureText('cutoff').width + 8;
       context.fillStyle = 'rgba(255,255,255,.88)'; context.fillRect(right - labelWidth - 2, y - 17, labelWidth, 14);
-      context.fillStyle = '#10253f'; context.fillText('cutoff', right - 6, y - 6);
+      context.fillStyle = '#0b1826'; context.fillText('cutoff', right - 6, y - 6);
     }
-    context.fillStyle = '#5b6c80'; context.textAlign = 'right'; context.fillText(maximum.toPrecision(3), left - 6, top + 4); context.fillText('0', left - 6, bottom + 4);
-    context.fillStyle = '#10253f'; context.textAlign = 'center'; context.fillText('Original neuron index i', (left + right) / 2, height - 7);
+    context.fillStyle = '#14212f'; context.textAlign = 'right'; context.fillText(maximum.toPrecision(3), left - 6, top + 4); context.fillText('0', left - 6, bottom + 4);
+    context.fillStyle = '#0b1826'; context.textAlign = 'center'; context.fillText('Original neuron index i', (left + right) / 2, height - 7);
     context.save(); context.translate(13, (top + bottom) / 2); context.rotate(-Math.PI / 2); context.fillText('Importance ηᵢ', 0, 0); context.restore();
   }
 
@@ -349,17 +350,17 @@
     if (!values.length) { min = 0; max = 1; }
     const pad = Math.max(1e-4, (max - min) * .15); min -= pad; max += pad;
     const x = percent => left + percent / 80 * (right - left), y = value => bottom - (value - min) / (max - min) * (bottom - top);
-    context.font = '11px system-ui'; context.lineWidth = 1;
-    context.fillStyle = '#5b6c80';
+    context.font = '12px system-ui'; context.lineWidth = 1;
+    context.fillStyle = '#14212f';
     for (const value of niceTicks(min, max, 4)) {
-      context.strokeStyle = '#dce5ec'; context.beginPath(); context.moveTo(left, y(value)); context.lineTo(right, y(value)); context.stroke();
+      context.strokeStyle = '#cdd7e0'; context.beginPath(); context.moveTo(left, y(value)); context.lineTo(right, y(value)); context.stroke();
       context.textAlign = 'right'; context.fillText(tickText(value), left - 7, y(value) + 4);
     }
     context.textAlign = 'center';
     for (let percent = 0; percent <= 80; percent += 10) context.fillText(`${percent}%`, x(percent), bottom + 16);
     if (sweepWorker) { context.textAlign = 'right'; context.fillText('filling in the curve…', right, 13); }
-    context.strokeStyle = 'rgba(224,71,91,.8)'; context.lineWidth = 2; context.beginPath(); context.moveTo(x(ratio), top); context.lineTo(x(ratio), bottom); context.stroke();
-    const series = [['Full ESN', 'Full', '#2563a6'], ['Random', 'Random', '#d28b25'], ['DMP', 'DMP', '#087f78']];
+    context.strokeStyle = 'rgba(200,32,60,.8)'; context.lineWidth = 2; context.beginPath(); context.moveTo(x(ratio), top); context.lineTo(x(ratio), bottom); context.stroke();
+    const series = [['Full ESN', 'Full', '#174a85'], ['Random', 'Random', '#b26500'], ['DMP', 'DMP', '#04665f']];
     for (const [, key, color] of series) {
       context.strokeStyle = context.fillStyle = color; context.lineWidth = key === 'Full' ? 1.2 : 1.8;
       if (key === 'Full') {
@@ -372,8 +373,8 @@
       for (const [percent, v] of entries) { context.beginPath(); context.arc(x(percent), y(v[key]), percent === appliedRatio() ? 4.5 : 2.6, 0, Math.PI * 2); context.fill(); }
     }
     let legendX = left + 6;
-    for (const [name, , color] of series) { context.fillStyle = color; context.fillRect(legendX, 8, 12, 3); context.fillStyle = '#5b6c80'; context.textAlign = 'left'; context.fillText(name, legendX + 17, 13); legendX += context.measureText(name).width + 34; }
-    context.fillStyle = '#10253f'; context.textAlign = 'center'; context.fillText('Pruning ratio', (left + right) / 2, height - 6);
+    for (const [name, , color] of series) { context.fillStyle = color; context.fillRect(legendX, 8, 12, 3); context.fillStyle = '#14212f'; context.textAlign = 'left'; context.fillText(name, legendX + 17, 13); legendX += context.measureText(name).width + 34; }
+    context.fillStyle = '#0b1826'; context.textAlign = 'center'; context.fillText('Pruning ratio', (left + right) / 2, height - 6);
     context.save(); context.translate(13, (top + bottom) / 2); context.rotate(-Math.PI / 2); context.fillText('Mean NRMSE', 0, 0); context.restore();
   }
 
@@ -495,11 +496,22 @@
   });
   // Download / record buttons for the live-monitor canvases (helpers live in app.js).
   const pruningHooks = { noPlay: true, duration: 12000, start: () => { if (!animation) animateButton.click(); }, done: () => !animation && performance.now() - animationEnded > 1200 };
-  for (const [canvas, title, hooks] of [
-    [signalCanvas, 'Live signal and forecast'], [stateCanvas, 'Reservoir activation at t'],
-    [pruningNetworkCanvas, 'Before and after pruning', pruningHooks], [pruningScoreCanvas, 'Neuron importance', pruningHooks],
-    [pruningTraceCanvas, 'Forecast error vs pruning ratio', pruningHooks]
-  ]) canvas.after(plotTools(title, canvas, { animated: true, hooks }));
+  const now = () => Number(legacySlider.value);
+  for (const [canvas, title, draw, hooks] of [
+    [signalCanvas, 'Live signal and forecast', () => drawSignal(now())], [stateCanvas, 'Reservoir activation at t', () => drawStates(now())],
+    [pruningNetworkCanvas, 'Before and after pruning', drawPruningNetwork, pruningHooks], [pruningScoreCanvas, 'Neuron importance', drawPruningScores, pruningHooks],
+    [pruningTraceCanvas, 'Forecast error vs pruning ratio', drawPruningTrace, pruningHooks]
+  ]) {
+    // Redraw at k× for export, copy the pixels, then restore the on-screen resolution.
+    const hires = k => {
+      if (!active || !layout) return canvas;
+      exportScale = k; draw();
+      const copy = document.createElement('canvas'); copy.width = canvas.width; copy.height = canvas.height; copy.getContext('2d').drawImage(canvas, 0, 0);
+      exportScale = 0; draw();
+      return copy;
+    };
+    canvas.after(plotTools(title, canvas, { animated: true, hooks, hires }));
+  }
 
   window.addEventListener('resize', () => { dirty = true; });
   requestAnimationFrame(frame);
