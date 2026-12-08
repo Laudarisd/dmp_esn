@@ -45,8 +45,8 @@
   function prepare(canvas) {
     const rect = canvas.getBoundingClientRect();
     const scale = exportScale || window.devicePixelRatio || 1;
-    const width = Math.max(320, rect.width);
-    const height = Math.max(190, rect.height);
+    const width = Math.max(220, rect.width);
+    const height = Math.max(160, rect.height);
     const pixelWidth = Math.round(width * scale), pixelHeight = Math.round(height * scale);
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) { canvas.width = pixelWidth; canvas.height = pixelHeight; }
     const context = canvas.getContext('2d');
@@ -247,7 +247,7 @@
     context.font = '12px system-ui';
     observedSeries.forEach((_, k) => { context.fillStyle = channelColors[k]; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#14212f'; context.textAlign = 'left'; const name = channelName(k); context.fillText(name, legendX + 17, map.top + 10); legendX += context.measureText(name).width + 30; });
     context.fillStyle = '#04665f'; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#14212f'; context.textAlign = 'left';
-    context.fillText(`DMP forecast (${appliedRatio()}% pruned)`, legendX + 17, map.top + 10);
+    context.fillText(width < 420 ? `DMP (${appliedRatio()}%)` : `DMP forecast (${appliedRatio()}% pruned)`, legendX + 17, map.top + 10);
   }
 
   function drawStates(time) {
@@ -357,7 +357,7 @@
       context.textAlign = 'right'; context.fillText(tickText(value), left - 7, y(value) + 4);
     }
     context.textAlign = 'center';
-    for (let percent = 0; percent <= 80; percent += 10) context.fillText(`${percent}%`, x(percent), bottom + 16);
+    for (let percent = 0; percent <= 80; percent += width < 460 ? 20 : 10) context.fillText(`${percent}%`, x(percent), bottom + 16);
     if (sweepWorker) { context.textAlign = 'right'; context.fillText('filling in the curve…', right, 13); }
     context.strokeStyle = 'rgba(200,32,60,.8)'; context.lineWidth = 2; context.beginPath(); context.moveTo(x(ratio), top); context.lineTo(x(ratio), bottom); context.stroke();
     const series = [['Full ESN', 'Full', '#174a85'], ['Random', 'Random', '#b26500'], ['DMP', 'DMP', '#04665f']];
