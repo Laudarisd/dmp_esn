@@ -34,6 +34,8 @@
   let animation = null;        // { from, to, start, duration }
   let traceKey = '';
   let trace = new Map();       // ratio → mean NRMSE per method, for the current settings
+  let sweepWorker = null;      // background worker that fills the trace at 10% steps
+  let animationEnded = 0;
 
   const selectedChannel = () => Math.min(Number(channelSelect.value) || 0, active ? active.d.p - 1 : 0);
   const mix = (a, b, t, alpha = 1) => `rgba(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',')},${alpha})`;
@@ -64,9 +66,9 @@
       const value = yMax - (yMax - yMin) * i / 4;
       context.beginPath(); context.moveTo(left, y); context.lineTo(right, y); context.stroke();
       context.textAlign = 'right'; context.fillText(value.toFixed(2), left - 7, y + 4);
-      const x = left + (right - left) * i / 4;
-      context.textAlign = 'center'; context.fillText(Math.round(xMax * i / 4), x, bottom + 16);
     }
+    context.textAlign = 'center';
+    for (const t of niceTicks(0, xMax, 5)) context.fillText(String(t), left + t / Math.max(1, xMax) * (right - left), bottom + 16);
     context.fillStyle = '#10253f';
     context.textAlign = 'center'; context.fillText('Time step t', (left + right) / 2, height - 6);
     context.save(); context.translate(13, (top + bottom) / 2); context.rotate(-Math.PI / 2); context.fillText('Normalized value', 0, 0); context.restore();
@@ -156,10 +158,37 @@
     // Remember what this ratio did to the forecast error (mean over the paired seeds).
     const { prune, ...rest } = active.c;
     const key = JSON.stringify(rest);
-    if (key !== traceKey) { traceKey = key; trace = new Map(); }
-    const metricNames = active.first.metrics.map(metric => metric.name);
-    const average = name => { const i = metricNames.indexOf(name); return active.tr.reduce((sum, run) => sum + run[i].nrmse, 0) / active.tr.length; };
-    trace.set(appliedRatio(), { Full: average('Full'), DMP: average('DMP'), Random: average('Random'), retained: active.first.g.nRet });
+    const fresh = key !== traceKey;
+    if (fresh) { traceKey = key; trace = new Map(); }
+    trace.set(appliedRatio(), summarize(active.tr));
+    if (fresh) fillTrace(active.c, key);
+  }
+
+  // Mean NRMSE per method over the paired seeds.
+  function summarize(runs) {
+    const names = runs[0].map(metric => metric.name);
+    const average = name => { const i = names.indexOf(name); return runs.reduce((sum, run) => sum + run[i].nrmse, 0) / runs.length; };
+    return { Full: average('Full'), DMP: average('DMP'), Random: average('Random') };
+  }
+
+  // Fill the error-vs-ratio curve in the background, one ratio at a time, so it is never a single dot.
+  function fillTrace(c, key) {
+    if (sweepWorker) sweepWorker.terminate();
+    const queue = [0, 10, 20, 30, 40, 50, 60, 70, 80].filter(percent => !trace.has(percent));
+    const background = sweepWorker = new Worker('worker.js');
+    const next = () => {
+      if (!queue.length || key !== traceKey) { background.terminate(); if (sweepWorker === background) sweepWorker = null; dirty = true; return; }
+      background.postMessage({ c, sweep: { key: 'prune', values: [queue[0] / 100] } });
+    };
+    background.onmessage = event => {
+      if (event.data.progress) return;
+      const percent = queue.shift();
+      if (event.data.sweep && key === traceKey && !trace.has(percent)) { trace.set(percent, summarize(event.data.sweep[0].tr)); dirty = true; }
+      if (event.data.error) queue.length = 0;
+      next();
+    };
+    background.onerror = () => { queue.length = 0; next(); };
+    next();
   }
 
   function stepAnimation(now) {
@@ -171,6 +200,7 @@
   }
 
   function stopAnimation() {
+    if (animation) animationEnded = performance.now();
     animation = null;
     animateButton.textContent = 'Animate';
   }
@@ -313,19 +343,21 @@
   function drawPruningTrace() {
     const { context, width, height } = prepare(pruningTraceCanvas);
     const entries = [...trace.entries()].sort((a, b) => a[0] - b[0]);
-    const left = 54, right = width - 14, top = 22, bottom = height - 38;
+    const left = 54, right = width - 24, top = 22, bottom = height - 38;
     const values = entries.flatMap(([, v]) => [v.Full, v.DMP, v.Random]).filter(Number.isFinite);
     let min = Math.min(...values), max = Math.max(...values);
     if (!values.length) { min = 0; max = 1; }
     const pad = Math.max(1e-4, (max - min) * .15); min -= pad; max += pad;
     const x = percent => left + percent / 80 * (right - left), y = value => bottom - (value - min) / (max - min) * (bottom - top);
     context.font = '11px system-ui'; context.lineWidth = 1;
-    for (let i = 0; i <= 4; i += 1) {
-      const value = min + (max - min) * i / 4;
+    context.fillStyle = '#5b6c80';
+    for (const value of niceTicks(min, max, 4)) {
       context.strokeStyle = '#dce5ec'; context.beginPath(); context.moveTo(left, y(value)); context.lineTo(right, y(value)); context.stroke();
-      context.fillStyle = '#5b6c80'; context.textAlign = 'right'; context.fillText(value.toPrecision(3), left - 7, y(value) + 4);
-      context.textAlign = 'center'; context.fillText(`${i * 20}%`, x(i * 20), bottom + 16);
+      context.textAlign = 'right'; context.fillText(tickText(value), left - 7, y(value) + 4);
     }
+    context.textAlign = 'center';
+    for (let percent = 0; percent <= 80; percent += 10) context.fillText(`${percent}%`, x(percent), bottom + 16);
+    if (sweepWorker) { context.textAlign = 'right'; context.fillText('filling in the curve…', right, 13); }
     context.strokeStyle = 'rgba(224,71,91,.8)'; context.lineWidth = 2; context.beginPath(); context.moveTo(x(ratio), top); context.lineTo(x(ratio), bottom); context.stroke();
     const series = [['Full ESN', 'Full', '#2563a6'], ['Random', 'Random', '#d28b25'], ['DMP', 'DMP', '#087f78']];
     for (const [, key, color] of series) {
@@ -461,6 +493,14 @@
     byId('presetMulti').classList.toggle('active', multi);
     byId('presetUni').classList.toggle('active', !multi);
   });
+  // Download / record buttons for the live-monitor canvases (helpers live in app.js).
+  const pruningHooks = { noPlay: true, duration: 12000, start: () => { if (!animation) animateButton.click(); }, done: () => !animation && performance.now() - animationEnded > 1200 };
+  for (const [canvas, title, hooks] of [
+    [signalCanvas, 'Live signal and forecast'], [stateCanvas, 'Reservoir activation at t'],
+    [pruningNetworkCanvas, 'Before and after pruning', pruningHooks], [pruningScoreCanvas, 'Neuron importance', pruningHooks],
+    [pruningTraceCanvas, 'Forecast error vs pruning ratio', pruningHooks]
+  ]) canvas.after(plotTools(title, canvas, { animated: true, hooks }));
+
   window.addEventListener('resize', () => { dirty = true; });
   requestAnimationFrame(frame);
 })();
