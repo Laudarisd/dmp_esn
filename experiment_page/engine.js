@@ -11,14 +11,14 @@
     // =========================================================================
     // 2. TIME-SERIES BENCHMARK GENERATORS (Mackey-Glass alpha=30 & Multi-Sine)
     // =========================================================================
-    function generateTimeSeries(type, totalLen = 780) {
+    function generateTimeSeries(type, totalLen = 780, warmup = 400) {
       let raw = new Float64Array(totalLen);
       if (type === 'mackey') {
         // Mackey-Glass Chaotic System (Paper Eq. 19):
         //   do(t)/dt = 0.2 * o(t - alpha) / (1 + o(t - alpha)^10) - 0.1 * o(t)
         // Delay parameter alpha = 30 produces chaotic dynamics requiring memory.
         const alpha = 30;
-        const warmup = 400; // Discard initial transient to reach chaotic attractor
+        // `warmup` samples are discarded so the series starts on the chaotic attractor.
         const N = totalLen + warmup + alpha;
         const x = new Float64Array(N);
         for (let i = 0; i <= alpha; i++) x[i] = 1.2 + 0.05 * Math.sin(i * 0.2);
@@ -477,13 +477,18 @@
 // Browser extension: chronological target split and vector readout.
 function dataset(c){
  if(!["mackey","lorenz"].includes(c.dataset))throw Error("Only Mackey–Glass and Lorenz 63 are supported.");
- if(c.mode==="multi"&&c.dataset!=="lorenz")throw Error("Multivariate mode requires Lorenz 63.");
  let rows=[],q=[1,1,1],dt=.01, f;
  if(c.dataset==='lorenz') f=([x,y,z])=>[10*(y-x),x*(28-z)-y,x*y-8*z/3];
  if(c.dataset==='rossler') f=([x,y,z])=>[-y-z,x+.2*y,.2+z*(x-5.7)];
  if(f){let add=(x,k,h)=>x.map((v,i)=>v+h*k[i]);for(let t=0;t<2500+c.length*5;t++){let k1=f(q),k2=f(add(q,k1,dt/2)),k3=f(add(q,k2,dt/2)),k4=f(add(q,k3,dt));q=q.map((v,i)=>v+dt*(k1[i]+2*k2[i]+2*k3[i]+k4[i])/6);if(t>=2500&&(t-2500)%5===0)rows.push(q.slice());}}
  else if(c.dataset==='henon'){let x=.1,y=.1;for(let t=0;t<500+c.length;t++){[x,y]=[1-1.4*x*x+y,.3*x];if(t>=500)rows.push([x,y]);}}
  else if(c.dataset==='logistic'){let x=.231;for(let t=0;t<500+c.length;t++){x=3.99*x*(1-x);if(t>=500)rows.push([x]);}}
+ else if(c.mode==='multi'){
+  // Mackey–Glass is a scalar system, so its multivariate form is the delay embedding
+  // [x(t), x(t−15), x(t−30)]. Starting 30 samples earlier keeps channel 1 identical to the univariate series.
+  let lag=15,s=generateTimeSeries(c.dataset,c.length+2*lag,400-2*lag).series;
+  for(let t=2*lag;t<s.length;t++)rows.push([s[t],s[t-lag],s[t-2*lag]]);
+ }
  else {let a=generateTimeSeries(c.dataset,c.length);rows=Array.from(a.series,x=>[x]);}
  if(c.mode==='uni')rows=rows.map(r=>[r[0]]);
  let L=rows.length,p=rows[0].length,w=Math.floor(.1*L),b=Math.floor(.8*L);for(let j=0;j<p;j++){let lo=Infinity,hi=-Infinity;for(let t=0;t<b;t++){lo=Math.min(lo,rows[t][j]);hi=Math.max(hi,rows[t][j]);}for(let t=0;t<L;t++)rows[t][j]=2*(rows[t][j]-lo)/(hi-lo||1)-1;}

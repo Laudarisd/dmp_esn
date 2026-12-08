@@ -1,4 +1,4 @@
-importScripts('experiment_page/engine.js');
+importScripts('experiment_page/engine.js?v=2');
 
 onmessage = event => {
   try {

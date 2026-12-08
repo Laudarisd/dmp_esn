@@ -18,7 +18,7 @@
   const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const TEAL = [4, 102, 95], RED = [200, 32, 60], GREY = [128, 144, 160];
-  const channelNames = ['X', 'Y', 'Z'];
+  const channelName = k => channelLabels(active.c, active.d.p)[k];
   const channelColors = ['#0f2f57', '#9a5200', '#5a3a94'];
 
   let lastTime = -1;
@@ -146,7 +146,7 @@
   function onResult() {
     const count = active.first.models.Full.N;
     buildLayout();
-    const names = active.d.p > 1 ? channelNames.slice(0, active.d.p) : ['u₁'];
+    const names = channelLabels(active.c, active.d.p);
     const previous = channelSelect.value;
     channelSelect.innerHTML = names.map((name, index) => `<option value="${index}">${name}</option>`).join('');
     if (Number(previous) < names.length) channelSelect.value = previous;
@@ -176,7 +176,7 @@
   function fillTrace(c, key) {
     if (sweepWorker) sweepWorker.terminate();
     const queue = [0, 10, 20, 30, 40, 50, 60, 70, 80].filter(percent => !trace.has(percent));
-    const background = sweepWorker = new Worker('worker.js');
+    const background = sweepWorker = new Worker('worker.js?v=2');
     const next = () => {
       if (!queue.length || key !== traceKey) { background.terminate(); if (sweepWorker === background) sweepWorker = null; dirty = true; return; }
       background.postMessage({ c, sweep: { key: 'prune', values: [queue[0] / 100] } });
@@ -245,7 +245,7 @@
     context.strokeStyle = '#c8203c'; context.lineWidth = 2; context.beginPath(); context.moveTo(map.x(time), map.top); context.lineTo(map.x(time), map.bottom); context.stroke();
     let legendX = map.left + 6;
     context.font = '12px system-ui';
-    observedSeries.forEach((_, k) => { context.fillStyle = channelColors[k]; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#14212f'; context.textAlign = 'left'; const name = active.d.p > 1 ? channelNames[k] : 'u₁'; context.fillText(name, legendX + 17, map.top + 10); legendX += 43; });
+    observedSeries.forEach((_, k) => { context.fillStyle = channelColors[k]; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#14212f'; context.textAlign = 'left'; const name = channelName(k); context.fillText(name, legendX + 17, map.top + 10); legendX += context.measureText(name).width + 30; });
     context.fillStyle = '#04665f'; context.fillRect(legendX, map.top + 5, 12, 3); context.fillStyle = '#14212f'; context.textAlign = 'left';
     context.fillText(`DMP forecast (${appliedRatio()}% pruned)`, legendX + 17, map.top + 10);
   }
@@ -406,10 +406,10 @@
     const channel = selectedChannel();
     const predictionIndex = time - active.d.b;
     const prediction = predictionIndex >= 0 ? active.first.runs.DMP.pred[channel][predictionIndex] : undefined;
-    const channelName = active.d.p > 1 ? channelNames[channel] : 'u₁';
+    const label = channelName(channel);
     byId('liveTime').textContent = String(time);
-    byId('liveInputLabel').textContent = `Input ${channelName}(t)`;
-    byId('liveForecastLabel').textContent = `DMP ${channelName} forecast`;
+    byId('liveInputLabel').textContent = label.includes('(') ? `Input ${label}` : `Input ${label}(t)`;
+    byId('liveForecastLabel').textContent = `DMP ${label} forecast`;
     byId('liveInput').textContent = active.d.rows[Math.min(time, active.d.rows.length - 1)][channel].toFixed(4);
     byId('liveMeanState').textContent = meanState.toFixed(4);
     byId('liveForecast').textContent = Number.isFinite(prediction) ? prediction.toFixed(4) : 'training';
@@ -478,22 +478,11 @@
     requestRatio(0);
   });
 
-  byId('presetUni').addEventListener('click', () => {
-    byId('dataset').value = 'mackey'; byId('dataset').dispatchEvent(new Event('change'));
-    byId('mode').value = 'uni'; byId('mode').dispatchEvent(new Event('change'));
-    byId('presetUni').classList.add('active'); byId('presetMulti').classList.remove('active');
-  });
-  byId('presetMulti').addEventListener('click', () => {
-    byId('dataset').value = 'lorenz'; byId('dataset').dispatchEvent(new Event('change'));
-    byId('mode').value = 'multi'; byId('mode').dispatchEvent(new Event('change'));
-    byId('presetMulti').classList.add('active'); byId('presetUni').classList.remove('active');
-  });
-  byId('dataset').addEventListener('change', () => {
-    const multi = byId('dataset').value === 'lorenz';
-    if (multi) byId('mode').value = 'multi';
-    byId('presetMulti').classList.toggle('active', multi);
-    byId('presetUni').classList.toggle('active', !multi);
-  });
+  // The two buttons are the only uni/multivariate control; either dataset works in either mode.
+  const setMode = mode => { if (byId('mode').value === mode) return; byId('mode').value = mode; syncMode(); byId('run').click(); };
+  byId('presetUni').addEventListener('click', () => setMode('uni'));
+  byId('presetMulti').addEventListener('click', () => setMode('multi'));
+
   // Download / record buttons for the live-monitor canvases (helpers live in app.js).
   const pruningHooks = { noPlay: true, duration: 12000, start: () => { if (!animation) animateButton.click(); }, done: () => !animation && performance.now() - animationEnded > 1200 };
   const now = () => Number(legacySlider.value);

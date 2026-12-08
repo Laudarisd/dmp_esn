@@ -1,2 +1,2 @@
-importScripts('engine.js');
+importScripts('engine.js?v=2');
 onmessage=e=>{try{let {c,sweep}=e.data;if(sweep){let rows=[];for(let v of sweep.values){let cfg={...c,[sweep.key]:v},d=dataset(cfg),tr=[];for(let i=0;i<c.seeds;i++){tr.push(trial(cfg,d,c.seed+i).metrics);postMessage({progress:`${sweep.key} = ${v}; seed ${i+1}/${c.seeds}`});}rows.push({v,tr});}postMessage({sweep:rows});}else{let d=dataset(c),first,tr=[];for(let i=0;i<c.seeds;i++){let r=trial(c,d,c.seed+i,i===0);if(i===0)first=r;tr.push(r.metrics);postMessage({progress:`Completed seed ${i+1}/${c.seeds}`});}postMessage({c,d,first,tr});}}catch(err){postMessage({error:err.message});}};
